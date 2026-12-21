@@ -20,7 +20,7 @@ type Provider string
 const (
 	ProviderBaidu      Provider = "baidu"      // 百度云 BOS
 	ProviderAliyun     Provider = "aliyun"     // 阿里云 OSS
-	ProviderTencent    Provider = "tencent"    // 腾讯云 COS
+	ProviderTencent    Provider = "tencent"    // 腾讯云 COS // pragma: allowlist secret
 	ProviderS3         Provider = "s3"         // AWS S3 或其他 S3 兼容存储
 	ProviderCloudflare Provider = "cloudflare" // Cloudflare R2
 )
@@ -53,4 +53,25 @@ type Storage interface {
 
 	// Copy 在同一 provider 内服务端复制对象，避免客户端下载再上传。
 	Copy(ctx context.Context, srcBucket, srcKey, dstBucket, dstKey string) error
+
+	// InitiateMultipart starts a multipart upload and returns the provider upload ID.
+	// opts may carry ContentType, metadata, storage class, and ACL.
+	InitiateMultipart(ctx context.Context, bucket, key string, opts *PutOptions) (uploadID string, err error)
+
+	// UploadPart uploads one part of an in-progress multipart upload.
+	// partNumber is in the range 1-10000. size is the part length in bytes, or -1 if unknown.
+	// The returned ETag has surrounding quotes removed.
+	UploadPart(ctx context.Context, bucket, key, uploadID string, partNumber int, reader io.Reader, size int64) (etag string, err error)
+
+	// CompleteMultipart finishes a multipart upload by assembling the uploaded parts.
+	// parts may be supplied in any order; adapters submit them sorted by PartNumber.
+	CompleteMultipart(ctx context.Context, bucket, key, uploadID string, parts []CompletedPart) error
+
+	// AbortMultipart cancels a multipart upload and discards uploaded parts.
+	AbortMultipart(ctx context.Context, bucket, key, uploadID string) error
+
+	// MultipartPut uploads reader by splitting it into parts automatically.
+	// size is the object length in bytes, or -1 if unknown.
+	// On failure after initiation, the adapter aborts the multipart upload.
+	MultipartPut(ctx context.Context, bucket, key string, reader io.Reader, size int64, opts *MultipartPutOptions) error
 }

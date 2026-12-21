@@ -1,6 +1,7 @@
 package baidu
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"testing"
@@ -55,4 +56,34 @@ func TestStatMetadataPrefix(t *testing.T) {
 	assert.Equal(t, "alice", got["author"])
 	assert.Equal(t, "prod", got["env"])
 	assert.Equal(t, "text/plain", got["content-type"])
+}
+
+// TestMultipart_NotSupported reports ErrNotSupported for every multipart operation.
+func TestMultipart_NotSupported(t *testing.T) {
+	storage := &adapter{}
+	ctx := context.Background()
+
+	_, err := storage.InitiateMultipart(ctx, "bucket", "key", nil)
+	assertNotSupported(t, err, "InitiateMultipart")
+
+	_, err = storage.UploadPart(ctx, "bucket", "key", "upload", 1, nil, 0)
+	assertNotSupported(t, err, "UploadPart")
+
+	err = storage.CompleteMultipart(ctx, "bucket", "key", "upload", nil)
+	assertNotSupported(t, err, "CompleteMultipart")
+
+	err = storage.AbortMultipart(ctx, "bucket", "key", "upload")
+	assertNotSupported(t, err, "AbortMultipart")
+
+	err = storage.MultipartPut(ctx, "bucket", "key", nil, 0, nil)
+	assertNotSupported(t, err, "MultipartPut")
+}
+
+// assertNotSupported checks that err is ErrNotSupported for the Baidu provider.
+func assertNotSupported(t *testing.T, err error, operation string) {
+	t.Helper()
+	var notSupportedErr *oss.ErrNotSupported
+	assert.ErrorAs(t, err, &notSupportedErr)
+	assert.Equal(t, oss.ProviderBaidu, notSupportedErr.Provider)
+	assert.Equal(t, operation, notSupportedErr.Operation)
 }

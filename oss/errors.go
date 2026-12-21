@@ -40,3 +40,14 @@ type ErrInvalidConfig struct {
 func (e *ErrInvalidConfig) Error() string {
 	return fmt.Sprintf("oss: invalid config field %q: %s", e.Field, e.Message)
 }
+
+// ErrNotSupported is returned when a provider does not implement an operation.
+type ErrNotSupported struct {
+	Provider  Provider
+	Operation string
+}
+
+// Error returns a readable description of the unsupported operation.
+func (e *ErrNotSupported) Error() string {
+	return fmt.Sprintf("oss: %s is not supported by provider %q", e.Operation, e.Provider)
+}

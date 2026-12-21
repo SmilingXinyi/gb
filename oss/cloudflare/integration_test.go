@@ -223,3 +223,80 @@ func TestIntegration_Copy(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, content, downloaded)
 }
+
+// TestIntegration_MultipartUpload uploads two parts, completes the object, and checks the assembled bytes.
+func TestIntegration_MultipartUpload(t *testing.T) {
+	client, _ := newTestClient(t)
+	ctx := context.Background()
+
+	objectKey := testKey("multipart.bin")
+	firstPart := bytes.Repeat([]byte("a"), 5*1024*1024)
+	secondPart := []byte("tail")
+	content := append(append([]byte{}, firstPart...), secondPart...)
+
+	uploadID, err := client.InitiateMultipart(ctx, "", objectKey, &oss.PutOptions{ContentType: "application/octet-stream"})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = client.AbortMultipart(ctx, "", objectKey, uploadID)
+		_ = client.Delete(ctx, "", objectKey)
+	})
+
+	firstETag, err := client.UploadPart(ctx, "", objectKey, uploadID, 1, bytes.NewReader(firstPart), int64(len(firstPart)))
+	require.NoError(t, err)
+	secondETag, err := client.UploadPart(ctx, "", objectKey, uploadID, 2, bytes.NewReader(secondPart), int64(len(secondPart)))
+	require.NoError(t, err)
+
+	err = client.CompleteMultipart(ctx, "", objectKey, uploadID, []oss.CompletedPart{
+		{PartNumber: 2, ETag: secondETag},
+		{PartNumber: 1, ETag: firstETag},
+	})
+	require.NoError(t, err)
+
+	readCloser, err := client.Get(ctx, "", objectKey)
+	require.NoError(t, err)
+	defer readCloser.Close()
+	downloaded, err := io.ReadAll(readCloser)
+	require.NoError(t, err)
+	assert.Equal(t, content, downloaded)
+}
+
+// TestIntegration_AbortMultipart aborts an upload so a later complete fails.
+func TestIntegration_AbortMultipart(t *testing.T) {
+	client, _ := newTestClient(t)
+	ctx := context.Background()
+
+	objectKey := testKey("multipart-abort.bin")
+	uploadID, err := client.InitiateMultipart(ctx, "", objectKey, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Delete(ctx, "", objectKey) })
+
+	_, err = client.UploadPart(ctx, "", objectKey, uploadID, 1, bytes.NewReader([]byte("partial")), 7)
+	require.NoError(t, err)
+	require.NoError(t, client.AbortMultipart(ctx, "", objectKey, uploadID))
+
+	err = client.CompleteMultipart(ctx, "", objectKey, uploadID, []oss.CompletedPart{
+		{PartNumber: 1, ETag: "unused"},
+	})
+	require.Error(t, err)
+}
+
+// TestIntegration_MultipartPut uploads an object larger than one default part and checks the bytes.
+func TestIntegration_MultipartPut(t *testing.T) {
+	client, _ := newTestClient(t)
+	ctx := context.Background()
+
+	objectKey := testKey("multipart-put.bin")
+	content := bytes.Repeat([]byte("m"), int(oss.DefaultMultipartPartSize)+32)
+	err := client.MultipartPut(ctx, "", objectKey, bytes.NewReader(content), int64(len(content)), &oss.MultipartPutOptions{
+		PutOptions: oss.PutOptions{ContentType: "application/octet-stream"},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Delete(ctx, "", objectKey) })
+
+	readCloser, err := client.Get(ctx, "", objectKey)
+	require.NoError(t, err)
+	defer readCloser.Close()
+	downloaded, err := io.ReadAll(readCloser)
+	require.NoError(t, err)
+	assert.Equal(t, content, downloaded)
+}
