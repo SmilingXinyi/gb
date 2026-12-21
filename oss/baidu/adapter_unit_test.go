@@ -77,6 +77,9 @@ func TestMultipart_NotSupported(t *testing.T) {
 
 	err = storage.MultipartPut(ctx, "bucket", "key", nil, 0, nil)
 	assertNotSupported(t, err, "MultipartPut")
+
+	_, err = storage.SignUploadPartURL(ctx, "bucket", "key", "upload", 1, 60)
+	assertNotSupported(t, err, "SignUploadPartURL")
 }
 
 // assertNotSupported checks that err is ErrNotSupported for the Baidu provider.

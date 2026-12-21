@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tencentyun/cos-go-sdk-v5" // pragma: allowlist secret
 
@@ -114,6 +117,43 @@ func (receiver *adapter) AbortMultipart(ctx context.Context, bucket, key, upload
 // MultipartPut uploads reader by splitting it into parts automatically.
 func (receiver *adapter) MultipartPut(ctx context.Context, bucket, key string, reader io.Reader, size int64, options *oss.MultipartPutOptions) error {
 	return oss.UploadMultipart(ctx, receiver, bucket, key, reader, size, options)
+}
+
+// SignUploadPartURL builds a presigned PUT URL for one COS multipart part.
+func (receiver *adapter) SignUploadPartURL(ctx context.Context, bucket, key, uploadID string, partNumber int, expireSeconds int64) (string, error) {
+	client, err := receiver.getClient(bucket)
+	if err != nil {
+		return "", err
+	}
+	if key == "" {
+		return "", &oss.ErrInvalidConfig{Field: "Key", Message: "required"}
+	}
+	if err = oss.ValidateUploadID(uploadID); err != nil {
+		return "", err
+	}
+	if err = oss.ValidatePartNumber(partNumber); err != nil {
+		return "", err
+	}
+	if expireSeconds <= 0 {
+		return "", &oss.ErrInvalidConfig{Field: "Expire", Message: "must be greater than 0"}
+	}
+
+	query := url.Values{}
+	query.Set("partNumber", strconv.Itoa(partNumber))
+	query.Set("uploadId", uploadID)
+	presignedURL, err := client.Object.GetPresignedURL(
+		ctx,
+		http.MethodPut,
+		key,
+		receiver.config.AccessKey,
+		receiver.config.SecretKey,
+		time.Duration(expireSeconds)*time.Second,
+		&cos.PresignedURLOptions{Query: &query},
+	)
+	if err != nil {
+		return "", fmt.Errorf("oss/tencent: sign upload part %s #%d: %w", key, partNumber, err) // pragma: allowlist secret
+	}
+	return presignedURL.String(), nil
 }
 
 // buildInitiateMultipartOptions maps PutOptions onto COS initiate headers.

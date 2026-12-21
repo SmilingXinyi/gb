@@ -326,6 +326,45 @@ func TestMultipartPut_RejectsInvalidPartSize(t *testing.T) {
 	assertInvalidField(t, err, "PartSize")
 }
 
+// TestSignUploadPartURL_PresignsLocally builds a part upload URL without calling the network.
+func TestSignUploadPartURL_PresignsLocally(t *testing.T) {
+	storage, err := newAdapter(oss.Config{
+		AccessKey: "ak",
+		SecretKey: "sk",
+		AccountID: "abc123def",
+		Bucket:    "demo",
+	})
+	require.NoError(t, err)
+
+	signedURL, err := storage.SignUploadPartURL(context.Background(), "", "docs/a.bin", "upload-1", 2, 60)
+	require.NoError(t, err)
+	assert.Contains(t, signedURL, "https://abc123def.r2.cloudflarestorage.com/demo/docs/a.bin")
+	assert.Contains(t, signedURL, "partNumber=2")
+	assert.Contains(t, signedURL, "uploadId=upload-1")
+	assert.Contains(t, signedURL, "X-Amz-Signature")
+}
+
+// TestSignUploadPartURL_RejectsInvalidInput validates upload ID, part number, and expiration locally.
+func TestSignUploadPartURL_RejectsInvalidInput(t *testing.T) {
+	storage, err := newAdapter(oss.Config{
+		AccessKey: "ak",
+		SecretKey: "sk",
+		AccountID: "abc123def",
+		Bucket:    "demo",
+	})
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	_, err = storage.SignUploadPartURL(ctx, "demo", "docs/a.bin", "", 1, 60)
+	assertInvalidField(t, err, "UploadID")
+
+	_, err = storage.SignUploadPartURL(ctx, "demo", "docs/a.bin", "upload-1", 10001, 60)
+	assertInvalidField(t, err, "PartNumber")
+
+	_, err = storage.SignUploadPartURL(ctx, "demo", "docs/a.bin", "upload-1", 1, 0)
+	assertInvalidField(t, err, "Expire")
+}
+
 // TestSortedS3Parts orders parts and quotes ETags.
 func TestSortedS3Parts(t *testing.T) {
 	parts := sortedS3Parts([]oss.CompletedPart{

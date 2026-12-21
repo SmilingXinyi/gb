@@ -71,6 +71,9 @@ func (storage *fakeStorage) AbortMultipart(context.Context, string, string, stri
 func (storage *fakeStorage) MultipartPut(ctx context.Context, bucket, key string, reader io.Reader, size int64, opts *MultipartPutOptions) error {
 	return UploadMultipart(ctx, storage, bucket, key, reader, size, opts)
 }
+func (storage *fakeStorage) SignUploadPartURL(context.Context, string, string, string, int, int64) (string, error) {
+	return "", nil
+}
 
 // TestResolveMultipartPartSize_Default uses 8 MiB when PartSize is omitted.
 func TestResolveMultipartPartSize_Default(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -299,4 +300,56 @@ func TestIntegration_MultipartPut(t *testing.T) {
 	downloaded, err := io.ReadAll(readCloser)
 	require.NoError(t, err)
 	assert.Equal(t, content, downloaded)
+}
+
+// TestIntegration_SignUploadPartURL uploads parts through presigned PUT URLs and completes the object.
+func TestIntegration_SignUploadPartURL(t *testing.T) {
+	client, _ := newTestClient(t)
+	ctx := context.Background()
+
+	objectKey := testKey("multipart-presign.bin")
+	firstPart := bytes.Repeat([]byte("a"), 5*1024*1024)
+	secondPart := []byte("tail")
+	content := append(append([]byte{}, firstPart...), secondPart...)
+
+	uploadID, err := client.InitiateMultipart(ctx, "", objectKey, &oss.PutOptions{ContentType: "application/octet-stream"})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = client.AbortMultipart(ctx, "", objectKey, uploadID)
+		_ = client.Delete(ctx, "", objectKey)
+	})
+
+	firstETag := putPresignedPart(t, client, objectKey, uploadID, 1, firstPart)
+	secondETag := putPresignedPart(t, client, objectKey, uploadID, 2, secondPart)
+	err = client.CompleteMultipart(ctx, "", objectKey, uploadID, []oss.CompletedPart{
+		{PartNumber: 1, ETag: firstETag},
+		{PartNumber: 2, ETag: secondETag},
+	})
+	require.NoError(t, err)
+
+	readCloser, err := client.Get(ctx, "", objectKey)
+	require.NoError(t, err)
+	defer readCloser.Close()
+	downloaded, err := io.ReadAll(readCloser)
+	require.NoError(t, err)
+	assert.Equal(t, content, downloaded)
+}
+
+// putPresignedPart signs one part URL, PUTs the bytes, and returns the unquoted ETag.
+func putPresignedPart(t *testing.T, client oss.Storage, objectKey, uploadID string, partNumber int, payload []byte) string {
+	t.Helper()
+	signedURL, err := client.SignUploadPartURL(context.Background(), "", objectKey, uploadID, partNumber, 600)
+	require.NoError(t, err)
+
+	request, err := http.NewRequest(http.MethodPut, signedURL, bytes.NewReader(payload))
+	require.NoError(t, err)
+	request.ContentLength = int64(len(payload))
+
+	response, err := http.DefaultClient.Do(request)
+	require.NoError(t, err)
+	defer response.Body.Close()
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	etag := oss.NormalizeETag(response.Header.Get("ETag"))
+	require.NotEmpty(t, etag)
+	return etag
 }

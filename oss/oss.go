@@ -74,4 +74,9 @@ type Storage interface {
 	// size is the object length in bytes, or -1 if unknown.
 	// On failure after initiation, the adapter aborts the multipart upload.
 	MultipartPut(ctx context.Context, bucket, key string, reader io.Reader, size int64, opts *MultipartPutOptions) error
+
+	// SignUploadPartURL generates a presigned PUT URL for one multipart part.
+	// InitiateMultipart, CompleteMultipart, and AbortMultipart stay on the server.
+	// The client PUTs the part bytes to the returned URL and reads ETag from the response.
+	SignUploadPartURL(ctx context.Context, bucket, key, uploadID string, partNumber int, expireSeconds int64) (string, error)
 }

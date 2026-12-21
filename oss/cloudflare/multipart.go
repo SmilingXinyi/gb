@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -141,6 +142,37 @@ func (receiver *adapter) AbortMultipart(ctx context.Context, bucket, key, upload
 // MultipartPut uploads reader by splitting it into parts automatically.
 func (receiver *adapter) MultipartPut(ctx context.Context, bucket, key string, reader io.Reader, size int64, options *oss.MultipartPutOptions) error {
 	return oss.UploadMultipart(ctx, receiver, bucket, key, reader, size, options)
+}
+
+// SignUploadPartURL builds a presigned PUT URL for one R2 multipart part.
+func (receiver *adapter) SignUploadPartURL(ctx context.Context, bucket, key, uploadID string, partNumber int, expireSeconds int64) (string, error) {
+	resolvedBucket, err := receiver.resolveBucket(bucket)
+	if err != nil {
+		return "", err
+	}
+	if err = requireKey(key); err != nil {
+		return "", err
+	}
+	if err = oss.ValidateUploadID(uploadID); err != nil {
+		return "", err
+	}
+	if err = oss.ValidatePartNumber(partNumber); err != nil {
+		return "", err
+	}
+	if expireSeconds <= 0 || expireSeconds > maxPresignSeconds {
+		return "", &oss.ErrInvalidConfig{Field: "Expire", Message: "must be between 1 and 604800 seconds"}
+	}
+
+	request, err := receiver.presignClient.PresignUploadPart(ctx, &s3.UploadPartInput{
+		Bucket:     aws.String(resolvedBucket),
+		Key:        aws.String(key),
+		UploadId:   aws.String(uploadID),
+		PartNumber: aws.Int32(int32(partNumber)),
+	}, s3.WithPresignExpires(time.Duration(expireSeconds)*time.Second))
+	if err != nil {
+		return "", classifyError(err, "sign upload part", resolvedBucket, key)
+	}
+	return request.URL, nil
 }
 
 // sortedS3Parts copies parts, sorts them by PartNumber, and quotes ETags for S3.

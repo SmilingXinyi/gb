@@ -6,6 +6,7 @@
 
 - **Provider-agnostic API**: Upload, download, list, stat, sign URLs, copy, and multipart-upload objects through one interface.
 - **Multipart uploads**: Low-level initiate / upload-part / complete / abort, plus `MultipartPut` for automatic chunking.
+- **Presigned uploads**: `SignURL` for single-request `PUT`, and `SignUploadPartURL` for client-side multipart parts.
 - **Pluggable adapters**: Register providers via blank imports; swap by changing the provider name.
 - **Implemented providers**: Baidu BOS, Tencent COS, Cloudflare R2. Multipart is implemented for Tencent COS and Cloudflare R2. <!-- pragma: allowlist secret -->
 - **Skeleton providers**: Aliyun OSS, AWS S3 (not yet implemented).
@@ -105,6 +106,16 @@ err = client.CompleteMultipart(ctx, "", "path/to/large.bin", uploadID, []oss.Com
 ```
 
 Use `MultipartPut` to split a reader automatically. The default part size is 8 MiB. An explicit `PartSize` must be between 5 MiB and 5 GiB. If a part upload or complete call fails, `MultipartPut` aborts the upload.
+
+`SignURL(..., "PUT", ...)` still signs a single-request object upload. It cannot upload multipart parts. For client-side multipart, keep initiate / complete / abort on the server and give the client a presigned URL for each part:
+
+```go
+uploadID, err := client.InitiateMultipart(ctx, "", "path/to/large.bin", nil)
+partURL, err := client.SignUploadPartURL(ctx, "", "path/to/large.bin", uploadID, 1, 600)
+// Client PUTs the part bytes to partURL and reads ETag from the response header.
+// Browser clients need the bucket CORS rule to expose the ETag header.
+err = client.CompleteMultipart(ctx, "", "path/to/large.bin", uploadID, parts)
+```
 
 Part size limits enforced by the providers:
 
