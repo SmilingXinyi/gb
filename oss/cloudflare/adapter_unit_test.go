@@ -1,6 +1,7 @@
 package cloudflare
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -277,4 +278,111 @@ func TestList_RejectsNegativeMaxKeys(t *testing.T) {
 	var configErr *oss.ErrInvalidConfig
 	assert.ErrorAs(t, err, &configErr)
 	assert.Equal(t, "MaxKeys", configErr.Field)
+}
+
+// TestMultipart_RejectsInvalidInput validates key, upload ID, part number, and ACL before any network call.
+func TestMultipart_RejectsInvalidInput(t *testing.T) {
+	storage, err := newAdapter(oss.Config{
+		AccessKey: "ak",
+		SecretKey: "sk",
+		AccountID: "abc123def",
+		Bucket:    "demo",
+	})
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	_, err = storage.InitiateMultipart(ctx, "demo", "", nil)
+	assertInvalidField(t, err, "Key")
+
+	_, err = storage.InitiateMultipart(ctx, "demo", "docs/a.txt", &oss.PutOptions{ACL: "public-read"})
+	assertInvalidField(t, err, "ACL")
+
+	_, err = storage.UploadPart(ctx, "demo", "docs/a.txt", "", 1, nil, 0)
+	assertInvalidField(t, err, "UploadID")
+
+	_, err = storage.UploadPart(ctx, "demo", "docs/a.txt", "upload-1", 10001, nil, 0)
+	assertInvalidField(t, err, "PartNumber")
+
+	err = storage.CompleteMultipart(ctx, "demo", "docs/a.txt", "upload-1", nil)
+	assertInvalidField(t, err, "Parts")
+
+	err = storage.AbortMultipart(ctx, "demo", "docs/a.txt", "")
+	assertInvalidField(t, err, "UploadID")
+}
+
+// TestMultipartPut_RejectsInvalidPartSize validates PartSize before initiating an upload.
+func TestMultipartPut_RejectsInvalidPartSize(t *testing.T) {
+	storage, err := newAdapter(oss.Config{
+		AccessKey: "ak",
+		SecretKey: "sk",
+		AccountID: "abc123def",
+		Bucket:    "demo",
+	})
+	require.NoError(t, err)
+
+	err = storage.MultipartPut(context.Background(), "demo", "docs/a.txt", bytes.NewReader([]byte("hello")), 5, &oss.MultipartPutOptions{
+		PartSize: 1024,
+	})
+	assertInvalidField(t, err, "PartSize")
+}
+
+// TestSignUploadPartURL_PresignsLocally builds a part upload URL without calling the network.
+func TestSignUploadPartURL_PresignsLocally(t *testing.T) {
+	storage, err := newAdapter(oss.Config{
+		AccessKey: "ak",
+		SecretKey: "sk",
+		AccountID: "abc123def",
+		Bucket:    "demo",
+	})
+	require.NoError(t, err)
+
+	signedURL, err := storage.SignUploadPartURL(context.Background(), "", "docs/a.bin", "upload-1", 2, 60)
+	require.NoError(t, err)
+	assert.Contains(t, signedURL, "https://abc123def.r2.cloudflarestorage.com/demo/docs/a.bin")
+	assert.Contains(t, signedURL, "partNumber=2")
+	assert.Contains(t, signedURL, "uploadId=upload-1")
+	assert.Contains(t, signedURL, "X-Amz-Signature")
+}
+
+// TestSignUploadPartURL_RejectsInvalidInput validates upload ID, part number, and expiration locally.
+func TestSignUploadPartURL_RejectsInvalidInput(t *testing.T) {
+	storage, err := newAdapter(oss.Config{
+		AccessKey: "ak",
+		SecretKey: "sk",
+		AccountID: "abc123def",
+		Bucket:    "demo",
+	})
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	_, err = storage.SignUploadPartURL(ctx, "demo", "docs/a.bin", "", 1, 60)
+	assertInvalidField(t, err, "UploadID")
+
+	_, err = storage.SignUploadPartURL(ctx, "demo", "docs/a.bin", "upload-1", 10001, 60)
+	assertInvalidField(t, err, "PartNumber")
+
+	_, err = storage.SignUploadPartURL(ctx, "demo", "docs/a.bin", "upload-1", 1, 0)
+	assertInvalidField(t, err, "Expire")
+}
+
+// TestSortedS3Parts orders parts and quotes ETags.
+func TestSortedS3Parts(t *testing.T) {
+	parts := sortedS3Parts([]oss.CompletedPart{
+		{PartNumber: 2, ETag: "bbb"},
+		{PartNumber: 1, ETag: `"aaa"`},
+	})
+	require.Len(t, parts, 2)
+	assert.Equal(t, int32(1), *parts[0].PartNumber)
+	assert.Equal(t, `"aaa"`, *parts[0].ETag)
+	assert.Equal(t, int32(2), *parts[1].PartNumber)
+	assert.Equal(t, `"bbb"`, *parts[1].ETag)
+}
+
+// assertInvalidField checks that err is ErrInvalidConfig for the given field.
+func assertInvalidField(t *testing.T, err error, field string) {
+	t.Helper()
+	require.Error(t, err)
+	var configErr *oss.ErrInvalidConfig
+	assert.ErrorAs(t, err, &configErr)
+	assert.Equal(t, field, configErr.Field)
 }

@@ -4,9 +4,11 @@
 
 ## Features
 
-- **Provider-agnostic API**: Upload, download, list, stat, sign URLs, and copy objects through one interface.
+- **Provider-agnostic API**: Upload, download, list, stat, sign URLs, copy, and multipart-upload objects through one interface.
+- **Multipart uploads**: Low-level initiate / upload-part / complete / abort, plus `MultipartPut` for automatic chunking.
+- **Presigned uploads**: `SignURL` for single-request `PUT`, and `SignUploadPartURL` for client-side multipart parts.
 - **Pluggable adapters**: Register providers via blank imports; swap by changing the provider name.
-- **Implemented providers**: Baidu BOS, Tencent COS, Cloudflare R2.
+- **Implemented providers**: Baidu BOS, Tencent COS, Cloudflare R2. Multipart is implemented for Tencent COS and Cloudflare R2. <!-- pragma: allowlist secret -->
 - **Skeleton providers**: Aliyun OSS, AWS S3 (not yet implemented).
 
 ## Directory Structure
@@ -16,18 +18,19 @@ oss/
 ├── oss.go              # Provider enum and Storage interface
 ├── config.go           # Config struct
 ├── object.go           # Shared types (PutOptions, ObjectMeta, ListResult, etc.)
+├── multipart.go        # Automatic multipart upload helper
 ├── errors.go           # Common error types
 ├── client.go           # New() factory and Register() mechanism
 ├── cmd/cli/            # gb-oss command-line tool
 ├── baidu/              # Baidu BOS adapter
 ├── aliyun/             # Aliyun OSS adapter (skeleton)
-├── tencent/            # Tencent COS adapter
+├── tencent/            # Tencent COS adapter <!-- pragma: allowlist secret -->
 ├── cloudflare/         # Cloudflare R2 adapter
 ├── s3/                 # AWS S3 / S3-compatible adapter (skeleton)
 └── examples/
     ├── basic/          # Basic usage example
     ├── baidu/          # Baidu runnable example
-    ├── tencent/        # Tencent runnable example
+    ├── tencent/        # Tencent runnable example <!-- pragma: allowlist secret -->
     └── cloudflare/     # Cloudflare R2 runnable example
 ```
 
@@ -85,6 +88,42 @@ err = client.Delete(ctx, "", "path/to/file.txt")
 
 To switch providers, change the blank import and the first argument to `oss.New`; all other calls stay the same.
 
+## Multipart Uploads
+
+Tencent COS and Cloudflare R2 implement multipart uploads. Baidu BOS, Aliyun OSS, and AWS S3 currently return `ErrNotSupported`. <!-- pragma: allowlist secret -->
+
+Use the low-level API when you need to control part numbers, retry a single part, or resume an upload:
+
+```go
+uploadID, err := client.InitiateMultipart(ctx, "", "path/to/large.bin", &oss.PutOptions{
+    ContentType: "application/octet-stream",
+})
+etag, err := client.UploadPart(ctx, "", "path/to/large.bin", uploadID, 1, partReader, partSize)
+err = client.CompleteMultipart(ctx, "", "path/to/large.bin", uploadID, []oss.CompletedPart{
+    {PartNumber: 1, ETag: etag},
+})
+// Call AbortMultipart to discard an unfinished upload.
+```
+
+Use `MultipartPut` to split a reader automatically. The default part size is 8 MiB. An explicit `PartSize` must be between 5 MiB and 5 GiB. If a part upload or complete call fails, `MultipartPut` aborts the upload.
+
+`SignURL(..., "PUT", ...)` still signs a single-request object upload. It cannot upload multipart parts. For client-side multipart, keep initiate / complete / abort on the server and give the client a presigned URL for each part:
+
+```go
+uploadID, err := client.InitiateMultipart(ctx, "", "path/to/large.bin", nil)
+partURL, err := client.SignUploadPartURL(ctx, "", "path/to/large.bin", uploadID, 1, 600)
+// Client PUTs the part bytes to partURL and reads ETag from the response header.
+// Browser clients need the bucket CORS rule to expose the ETag header.
+err = client.CompleteMultipart(ctx, "", "path/to/large.bin", uploadID, parts)
+```
+
+Part size limits enforced by the providers:
+
+- Tencent COS: parts 1-10000; each non-final part must be at least 1 MiB and at most 5 GiB. <!-- pragma: allowlist secret -->
+- Cloudflare R2: parts 1-10000; each non-final part must be at least 5 MiB, at most 5 GiB, and the same size.
+
+`Put` still performs a single-request upload and does not switch to multipart automatically.
+
 ## Provider Configuration
 
 ### Baidu BOS
@@ -108,13 +147,13 @@ Region to endpoint mapping (defaults to `bj` when empty):
 | `hkg` | `hkg.bcebos.com` (Hong Kong) |
 | `fwh` | `fwh.bcebos.com` (Wuhan) |
 
-### Tencent COS
+### Tencent COS <!-- pragma: allowlist secret -->
 
 | Field | Description | Example |
 | :--- | :--- | :--- |
 | `AccessKey` | SecretId | `AKIDXXXXXXXXXX` |
 | `SecretKey` | SecretKey | `XXXXXXXXXX` |
-| `Region` | Region | `ap-guangzhou`, `ap-shanghai` |
+| `Region` | Region | `ap-guangzhou`, `ap-shanghai` | <!-- pragma: allowlist secret -->
 | `Endpoint` | Bucket URL (`https://{bucket}.cos.{region}.myqcloud.com`) | — |
 | `Bucket` | Default bucket (`{name}-{appid}`) | `my-bucket-1250000000` |
 | `Token` | SessionToken (optional) | — |
@@ -176,25 +215,25 @@ go test ./baidu/ -v -run "TestIntegration_PutAndGet"  # single test
 go run ./examples/baidu/
 ```
 
-### Tencent COS
+### Tencent COS <!-- pragma: allowlist secret -->
 
 **Unit tests (no credentials required)**
 
 ```bash
-go test ./tencent/ -v -run "TestNewClient|TestIsNotFound|TestGetClient"
+go test ./tencent/ -v -run "TestNewClient|TestIsNotFound|TestGetClient" <!-- pragma: allowlist secret -->
 ```
 
 **Integration tests**
 
 ```bash
-cp tencent/.env.example tencent/.env
-go test ./tencent/ -v -run "TestIntegration"
+cp tencent/.env.example tencent/.env <!-- pragma: allowlist secret -->
+go test ./tencent/ -v -run "TestIntegration" <!-- pragma: allowlist secret -->
 ```
 
 **Example**
 
 ```bash
-go run ./examples/tencent/
+go run ./examples/tencent/ <!-- pragma: allowlist secret -->
 ```
 
 ### Cloudflare R2
@@ -257,7 +296,7 @@ Adapters are not yet implemented; integration tests will be added when they are 
 
 > **Note**: Place each provider's `.env` file in its adapter directory:
 > - Baidu BOS: `baidu/.env`
-> - Tencent COS: `tencent/.env`
+> - Tencent COS: `tencent/.env` <!-- pragma: allowlist secret -->
 > - Cloudflare R2: `cloudflare/.env`
 >
 > Integration tests are skipped automatically when `.env` is missing; unit tests always run.

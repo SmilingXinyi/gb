@@ -21,6 +21,24 @@ type PutOptions struct {
 	ACL string
 }
 
+// CompletedPart identifies one uploaded part for CompleteMultipart.
+type CompletedPart struct {
+	// PartNumber is the 1-based part index used during UploadPart.
+	PartNumber int
+
+	// ETag is the part identifier returned by UploadPart, without surrounding quotes.
+	ETag string
+}
+
+// MultipartPutOptions controls automatic multipart uploads.
+type MultipartPutOptions struct {
+	PutOptions
+
+	// PartSize is the chunk size in bytes. 0 means the default 8 MiB.
+	// An explicit value must be between 5 MiB and 5 GiB.
+	PartSize int64
+}
+
 // ObjectMeta 对象的元信息，不含对象内容。
 type ObjectMeta struct {
 	// Key 对象在 bucket 内的路径。
